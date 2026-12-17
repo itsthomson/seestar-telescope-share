@@ -1,0 +1,93 @@
+--- a/internal/edge/dtls.go
++++ b/internal/edge/dtls.go
+@@ -26,6 +26,7 @@
+ // own Read and Write workers; each operation permits one worker.
+ // The parent context controls the entire lifetime, not only the handshake.
+ type SecureDTLS struct {
++	progress *dtlsProgress
+ 	conn    *pion.Conn
+ 	packets *DTLSPackets
+ 	profile profile.Profile
+@@ -37,7 +38,11 @@
+ // Offer a two-suite subset; Pion owns retries within the independent phase deadline:
+ // https://github.com/zmerlynn/seestar-spec/blob/v1/spec/transport/iotc/dtls.md#version-and-cipher-suite
+ // https://github.com/zmerlynn/seestar-spec/blob/v1/spec/transport/iotc/dtls.md#timers-and-shutdown
+-func dtlsOptions(identity []byte, key [32]byte, mtu int) []pion.Option {
++func dtlsOptions(identity []byte, key [32]byte, mtu int, progress ...*dtlsProgress) []pion.Option {
++	logger := quietDTLSLogger{}
++	if len(progress) > 0 {
++		logger.progress = progress[0]
++	}
+ 	return []pion.Option{
+ 		pion.WithCipherSuites(pion.TLS_ECDHE_PSK_WITH_CHACHA20_POLY1305_SHA256, pion.TLS_PSK_WITH_AES_128_GCM_SHA256),
+ 		pion.WithPSKIdentityHint(identity),
+@@ -48,7 +53,7 @@
+ 		// Pion fragments handshake bodies; reserve record13 + handshake12 + AEAD24.
+ 		pion.WithMTU(mtu - 49),
+ 		pion.WithSessionStore(nil), // No resumption or exported State/Resume entry point.
+-		pion.WithLoggerFactory(quietDTLSLogger{}),
++		pion.WithLoggerFactory(logger),
+ 	}
+ }
+ 
+@@ -69,8 +74,11 @@
+ 		packets.Close()
+ 		return nil, err
+ 	}
++	progress := &dtlsProgress{}
++	// Configure once before Pion starts its packet reader.
++	packets.progress = progress
+ 	var opts []pion.ClientOption
+-	for _, o := range dtlsOptions(identity, key, packets.mtu) {
++	for _, o := range dtlsOptions(identity, key, packets.mtu, progress) {
+ 		opts = append(opts, o)
+ 	}
+ 	conn, err := pion.ClientWithOptions(packets, dtlsAddr{}, opts...)
+@@ -78,7 +86,7 @@
+ 		packets.Close()
+ 		return nil, ErrDTLSHandshake
+ 	}
+-	s := &SecureDTLS{conn: conn, packets: packets, stop: make(chan struct{}), joined: make(chan struct{})}
++	s := &SecureDTLS{conn: conn, packets: packets, progress: progress, stop: make(chan struct{}), joined: make(chan struct{})}
+ 	go func() {
+ 		defer close(s.joined)
+ 		select {
+@@ -161,13 +169,17 @@
+ }
+ 
+ // Suppress Pion logging. Session owners log only Profile and fixed failure categories.
+-type quietDTLSLogger struct{}
++type quietDTLSLogger struct{ progress *dtlsProgress }
+ 
+-func (quietDTLSLogger) NewLogger(string) logging.LeveledLogger { return quietDTLSLogger{} }
++func (l quietDTLSLogger) NewLogger(string) logging.LeveledLogger { return l }
+ func (quietDTLSLogger) Trace(string)                           {}
+ func (quietDTLSLogger) Tracef(string, ...any)                  {}
+ func (quietDTLSLogger) Debug(string)                           {}
+-func (quietDTLSLogger) Debugf(string, ...any)                  {}
++func (l quietDTLSLogger) Debugf(format string, _ ...any) {
++	l.progress.recordReplayDrop(format)
++	l.progress.recordDecryptFailure(format)
++	l.progress.recordDecodeReject(format)
++}
+ func (quietDTLSLogger) Info(string)                            {}
+ func (quietDTLSLogger) Infof(string, ...any)                   {}
+ func (quietDTLSLogger) Warn(string)                            {}
+--- a/internal/edge/dtls_packet.go
++++ b/internal/edge/dtls_packet.go
+@@ -28,6 +28,7 @@
+ type DTLSPackets struct {
+ 	// Logger is installed by the owner before starting workers.
+ 	Logger   *slog.Logger
++	progress *dtlsProgress // Installed before the sole Pion reader starts.
+ 	discards [3]uint64 // R027, R028, R131; protected by mu
+ 
+ 	mu                          sync.Mutex
+@@ -140,6 +141,7 @@
+ 			p.mu.Unlock()
+ 			return 0, nil, io.ErrShortBuffer
+ 		}
++		p.progress.recordCiphertextRead(d)
+ 		return copy(b, d), dtlsAddr{}, nil
+ 	}
+ }

@@ -1,0 +1,11 @@
+const esc = (s: string) => s.replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]!));
+// Deliberately an illustration, labeled in the pixels and file metadata. Never
+// substitutes for a real telescope frame or a supposedly captured FITS file.
+export function simulatedPreview(targetId: string, title: string, footer = "SIMULATED · NOT A TELESCOPE IMAGE") {
+  let seed = [...targetId].reduce((s, c) => s * 31 + c.charCodeAt(0), 7) >>> 0;
+  const rand = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; };
+  let stars = "";
+  for (let i = 0; i < 230; i++) { const x = rand() * 1000; const y = rand() * 700; const r = .3 + rand() * 1.5; stars += `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${r.toFixed(1)}" fill="${i % 5 === 0 ? "#95bafa" : "#f5e8d3"}" opacity="${(.25 + rand() * .7).toFixed(2)}"/>`; }
+  const nebula = ["m42","ngc7000"].includes(targetId);
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 700" role="img" aria-label="Simulated illustration of ${esc(title)}"><title>SIMULATED — ${esc(title)}</title><defs><radialGradient id="sky"><stop stop-color="#141e32"/><stop offset="1" stop-color="#050810"/></radialGradient><radialGradient id="glow"><stop stop-color="${nebula ? "#ffd1e7" : "#fff4ce"}" stop-opacity=".95"/><stop offset=".18" stop-color="${nebula ? "#c16ca6" : "#e4c8a7"}" stop-opacity=".7"/><stop offset=".5" stop-color="${nebula ? "#853c72" : "#7b8ea5"}" stop-opacity=".35"/><stop offset="1" stop-color="#152843" stop-opacity="0"/></radialGradient></defs><rect width="1000" height="700" fill="url(#sky)"/>${stars}<g transform="translate(500 340) rotate(-27)"><ellipse rx="${nebula ? 270 : 340}" ry="${nebula ? 180 : targetId === "m45" ? 150 : 90}" fill="url(#glow)"/><ellipse rx="95" ry="${nebula ? 45 : 17}" fill="url(#glow)"/></g><text x="30" y="42" fill="#d1d8e7" font-family="system-ui,sans-serif" font-size="17" letter-spacing="3">${esc(title.toUpperCase())}</text><rect x="0" y="652" width="1000" height="48" fill="#060a12" fill-opacity=".9"/><text x="30" y="683" fill="#e6c487" font-family="system-ui,sans-serif" font-size="14" letter-spacing="2">${esc(footer)}</text></svg>`;
+}

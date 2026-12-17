@@ -1,0 +1,58 @@
+--- a/internal/iotc/machine.go
++++ b/internal/iotc/machine.go
+@@ -105,6 +105,9 @@
+ // Config selects the current revision-29 outbound profile. License must already
+ // be verified by the edge. No tunnel password or DTLS key belongs in this config.
+ type Config struct {
++	// TCPOnly selects the native authenticated TCP relay path. No UDP discovery
++	// or fallback is attempted; the zero value retains the normal transport race.
++	TCPOnly      bool
+ 	Attempt      uint64
+ 	RecordSID    uint32
+ 	UID          [20]byte
+@@ -502,9 +505,11 @@
+ 		return
+ 	}
+ 	for _, ip := range m.masters[:m.masterCount] {
+-		u := Link{Address: netip.AddrPortFrom(ip, 10240)}
+-		i := m.add(endpoint{link: u, master: true, connected: true})
+-		m.query(i)
++		if !m.cfg.TCPOnly {
++			u := Link{Address: netip.AddrPortFrom(ip, 10240)}
++			i := m.add(endpoint{link: u, master: true, connected: true})
++			m.query(i)
++		}
+ 		m.openTCP(ip, true, -1)
+ 	}
+ }
+@@ -1161,6 +1166,9 @@
+ 	}
+ }
+ func (m *Machine) selectTransport(t Transport) {
++	if m.cfg.TCPOnly && t != TCP {
++		return
++	}
+ 	if m.selection {
+ 		return
+ 	}
+@@ -1434,6 +1442,9 @@
+ // Keep the selected route; this does not implement same-RID migration:
+ // https://github.com/zmerlynn/seestar-spec/blob/v1/spec/transport/iotc/session.md#path-migration
+ func (m *Machine) establish(l Link, direct bool) {
++	if m.cfg.TCPOnly && (l.Transport != TCP || direct) {
++		return
++	}
+ 	m.resolveToken, m.materialToken = 0, 0
+ 	for i := range m.cache.Entries {
+ 		m.cache.Entries[i].Pending = 0
+--- a/internal/proxy/layers.go
++++ b/internal/proxy/layers.go
+@@ -331,7 +331,7 @@
+ 	if sid == 0xffff {
+ 		sid = 0
+ 	}
+-	m, err := iotc.New(iotc.Config{Attempt: x.id, RecordSID: sid, UID: target, License: license})
++	m, err := iotc.New(iotc.Config{Attempt: x.id, RecordSID: sid, UID: target, License: license, TCPOnly: os.Getenv("TELESCOPE_CLOUD_TCP_ONLY") == "true"})
+ 	if err != nil {
+ 		return nil, session.ErrTransport
+ 	}

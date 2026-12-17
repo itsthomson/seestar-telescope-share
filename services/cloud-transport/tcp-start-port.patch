@@ -1,0 +1,74 @@
+--- a/internal/iotc/machine.go
++++ b/internal/iotc/machine.go
+@@ -118,6 +118,9 @@
+ 	Region       string
+ 	LocalNAT     byte
+ 	P2PPortCount byte // Enabled P2P try-port option count; zero selects normal task cadence.
++	// TCPStartPort selects a native TCP listener only with TCPOnly. Zero retains
++	// the existing port-80 start; connection failures still try at most five ports.
++	TCPStartPort uint16
+ }
+ 
+ // Event borrows Data. Crypto completion Token and Attempt must match the action.
+@@ -264,6 +267,9 @@
+ 	if c.Attempt == 0 || c.RecordSID == 0xffff || c.UID == [20]byte{} || c.LocalNAT > 3 || c.TCPOnly && c.UDPRelayOnly {
+ 		return nil, ErrPacket
+ 	}
++	if c.TCPStartPort != 0 && (!c.TCPOnly || tcpStartPortIndex(c.TCPStartPort) < 0) {
++		return nil, ErrPacket
++	}
+ 	d, e := c.License.MasterDomain(c.Region)
+ 	if e != nil {
+ 		return nil, e
+@@ -536,13 +542,25 @@
+ }
+ func tcpPort(i int) uint16 { return [5]uint16{80, 443, 21047, 8080, 8000}[i] }
+ 
++func tcpStartPortIndex(port uint16) int {
++	if port == 0 {
++		return 0
++	}
++	for i := range 5 {
++		if tcpPort(i) == port {
++			return i
++		}
++	}
++	return -1
++}
++
+ // These are raw protocol TCP ports, cycled on failed opens:
+ // https://github.com/zmerlynn/seestar-spec/blob/v1/spec/transport/iotc/connect.md#endpoint-discovery
+ func (m *Machine) openTCP(ip netip.Addr, master bool, cache int) {
+ 	if m.cfg.UDPRelayOnly {
+ 		return
+ 	}
+-	l := Link{TCP, netip.AddrPortFrom(ip, 80), m.token()}
++	l := Link{TCP, netip.AddrPortFrom(ip, tcpPort(tcpStartPortIndex(m.cfg.TCPStartPort))), m.token()}
+ 	if m.add(endpoint{link: l, master: master, cache: cache}) >= 0 {
+ 		m.emit(Action{Kind: OpenTCP, Link: l, Token: l.ID})
+ 	}
+@@ -578,7 +596,7 @@
+ 	m.retireEndpoint(i)
+ 	if l.Transport == TCP && v.port < 4 && !m.selection {
+ 		v.port++
+-		v.link.Address = netip.AddrPortFrom(l.Address.Addr(), tcpPort(v.port))
++		v.link.Address = netip.AddrPortFrom(l.Address.Addr(), tcpPort((tcpStartPortIndex(m.cfg.TCPStartPort)+v.port)%5))
+ 		v.link.ID = m.token()
+ 		v.connected = false
+ 		v.stage = endpointInitial
+--- a/internal/proxy/layers.go
++++ b/internal/proxy/layers.go
+@@ -333,7 +333,12 @@
+ 	if sid == 0xffff {
+ 		sid = 0
+ 	}
+-	m, err := iotc.New(iotc.Config{Attempt: x.id, RecordSID: sid, UID: target, License: license, TCPOnly: os.Getenv("TELESCOPE_CLOUD_TCP_ONLY") == "true", UDPRelayOnly: os.Getenv("TELESCOPE_CLOUD_UDP_RELAY_ONLY") == "true"})
++	tcpOnly, udpRelayOnly := os.Getenv("TELESCOPE_CLOUD_TCP_ONLY") == "true", os.Getenv("TELESCOPE_CLOUD_UDP_RELAY_ONLY") == "true"
++	tcpStartPort, err := configuredTCPStartPort(tcpOnly, udpRelayOnly)
++	if err != nil {
++		return nil, session.ErrTransport
++	}
++	m, err := iotc.New(iotc.Config{Attempt: x.id, RecordSID: sid, UID: target, License: license, TCPOnly: tcpOnly, UDPRelayOnly: udpRelayOnly, TCPStartPort: tcpStartPort})
+ 	if err != nil {
+ 		return nil, session.ErrTransport
+ 	}

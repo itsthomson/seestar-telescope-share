@@ -1,0 +1,35 @@
+--- a/internal/edge/iotcedge/iotc_io.go
++++ b/internal/edge/iotcedge/iotc_io.go
+@@ -185,14 +185,9 @@
+ 		case <-ctx.Done():
+ 			return
+ 		case a := <-writes:
+-			b := a.Data
+-			for len(b) > 0 {
+-				n, e := c.Write(b)
+-				b = b[n:]
+-				if e != nil || n == 0 {
+-					emit(iotc.Event{Kind: iotc.LinkFailed, Link: link})
+-					return
+-				}
++			if err := writeTCPPacket(c, a.Data, tcpWriteTimeout); err != nil {
++				emit(iotc.Event{Kind: iotc.LinkFailed, Attempt: a.Attempt, Token: a.Token, Link: link})
++				return
+ 			}
+ 			if a.Token != 0 && !emit(iotc.Event{Kind: iotc.Sent, Attempt: a.Attempt, Token: a.Token, Link: link}) {
+ 				return
+--- a/internal/proxy/layers.go
++++ b/internal/proxy/layers.go
+@@ -376,6 +376,12 @@
+ 					}
+ 				})
+ 			}
++			if e.Kind == iotc.LinkFailed && e.Token == 1 {
++				return x.post(func(n core.Instant) {
++					x.packets.CompleteWrite(session.ErrTransport)
++					x.drive(layerEvent{i: &e}, n)
++				})
++			}
+ 			return x.post(func(n core.Instant) { x.drive(layerEvent{i: &e}, n) })
+ 		})
+ 	})

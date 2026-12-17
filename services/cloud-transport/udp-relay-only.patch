@@ -1,0 +1,121 @@
+--- a/internal/iotc/machine.go
++++ b/internal/iotc/machine.go
+@@ -105,6 +105,9 @@
+ // Config selects the current revision-29 outbound profile. License must already
+ // be verified by the edge. No tunnel password or DTLS key belongs in this config.
+ type Config struct {
++	// UDPRelayOnly disables direct P2P and TCP fallback while retaining the native
++	// authenticated UDP relay. It is mutually exclusive with TCPOnly.
++	UDPRelayOnly bool
+ 	// TCPOnly selects the native authenticated TCP relay path. No UDP discovery
+ 	// or fallback is attempted; the zero value retains the normal transport race.
+ 	TCPOnly      bool
+@@ -258,7 +261,7 @@
+ // New copies configuration; callers must use a new machine and new edge crypto
+ // context for every retry. Global/device SID ffff is excluded from this client.
+ func New(c Config) (*Machine, error) {
+-	if c.Attempt == 0 || c.RecordSID == 0xffff || c.UID == [20]byte{} || c.LocalNAT > 3 {
++	if c.Attempt == 0 || c.RecordSID == 0xffff || c.UID == [20]byte{} || c.LocalNAT > 3 || c.TCPOnly && c.UDPRelayOnly {
+ 		return nil, ErrPacket
+ 	}
+ 	d, e := c.License.MasterDomain(c.Region)
+@@ -536,6 +539,9 @@
+ // These are raw protocol TCP ports, cycled on failed opens:
+ // https://github.com/zmerlynn/seestar-spec/blob/v1/spec/transport/iotc/connect.md#endpoint-discovery
+ func (m *Machine) openTCP(ip netip.Addr, master bool, cache int) {
++	if m.cfg.UDPRelayOnly {
++		return
++	}
+ 	l := Link{TCP, netip.AddrPortFrom(ip, 80), m.token()}
+ 	if m.add(endpoint{link: l, master: master, cache: cache}) >= 0 {
+ 		m.emit(Action{Kind: OpenTCP, Link: l, Token: l.ID})
+@@ -1035,6 +1041,10 @@
+ // R13 requires agreement between the outer context and the session found by RID:
+ // https://github.com/zmerlynn/seestar-spec/blob/v1/spec/transport/iotc/rendezvous-gcm.md#receive-processing
+ func (m *Machine) punchResult(i int, p operation, c Control) {
++	if m.cfg.UDPRelayOnly {
++		m.discards[45-39]++
++		return
++	}
+ 	if p.typ != 4 || c.Nonce != m.material.P2PNonce || c.RID != m.material.RID || !m.selection || m.selected != UDP {
+ 		m.discards[45-39]++
+ 		return
+@@ -1166,7 +1176,7 @@
+ 	}
+ }
+ func (m *Machine) selectTransport(t Transport) {
+-	if m.cfg.TCPOnly && t != TCP {
++	if m.cfg.TCPOnly && t != TCP || m.cfg.UDPRelayOnly && t != UDP {
+ 		return
+ 	}
+ 	if m.selection {
+@@ -1189,6 +1199,10 @@
+ func (m *Machine) startRendezvous(i int) {
+ 	v := &m.endpoints[i]
+ 	v.stage = rendezvousPending
++	// Disabled native P2P options must not retain a direct retry/fallback task.
++	if m.cfg.UDPRelayOnly {
++		v.directExpired = true
++	}
+ 	// Scheduler arguments belong to this task.
+ 	v.directUntil = after(m.start, 60*time.Second)
+ 	v.directInterval = 200 * time.Millisecond
+@@ -1197,7 +1211,7 @@
+ 	} else if m.cfg.P2PPortCount >= 4 {
+ 		v.directInterval = 50 * time.Millisecond
+ 	}
+-	if v.link.Transport == UDP && v.peerNAT != 10 {
++	if !m.cfg.UDPRelayOnly && v.link.Transport == UDP && v.peerNAT != 10 {
+ 		m.control(i, 0x0240)
+ 	}
+ 	m.control(i, 0x020c)
+@@ -1208,7 +1222,7 @@
+ // Monotonic selection approximates native accumulated-counter gates:
+ // https://github.com/zmerlynn/seestar-spec/blob/v1/spec/transport/iotc/connect.md#udptcp-race
+ func (m *Machine) chooseTCP() {
+-	if m.selection || m.state != Connecting {
++	if m.cfg.UDPRelayOnly || m.selection || m.state != Connecting {
+ 		return
+ 	}
+ 	gate := 1500 * time.Millisecond
+@@ -1264,6 +1278,9 @@
+ }
+ 
+ func (m *Machine) knocks() {
++	if m.cfg.UDPRelayOnly {
++		return
++	}
+ 	for i, a := range m.candidates[:m.candidateCount] {
+ 		if m.candidateFailed[i] {
+ 			m.discards[8]++
+@@ -1388,6 +1405,10 @@
+ // Knock layouts:
+ // https://github.com/zmerlynn/seestar-spec/blob/v1/spec/transport/iotc/framing.md#generated-control-packets
+ func (m *Machine) peerKnock(l Link, p Packet) {
++	if m.cfg.UDPRelayOnly {
++		m.discards[48-39]++
++		return
++	}
+ 	if l.Transport != UDP || !m.selection || m.selected != UDP || m.state == Established && (!m.direct || l != m.path) {
+ 		m.discards[48-39]++
+ 		return
+@@ -1442,7 +1463,7 @@
+ // Keep the selected route; this does not implement same-RID migration:
+ // https://github.com/zmerlynn/seestar-spec/blob/v1/spec/transport/iotc/session.md#path-migration
+ func (m *Machine) establish(l Link, direct bool) {
+-	if m.cfg.TCPOnly && (l.Transport != TCP || direct) {
++	if m.cfg.TCPOnly && (l.Transport != TCP || direct) || m.cfg.UDPRelayOnly && (l.Transport != UDP || direct) {
+ 		return
+ 	}
+ 	m.resolveToken, m.materialToken = 0, 0
+--- a/internal/proxy/layers.go
++++ b/internal/proxy/layers.go
+@@ -332,7 +332,7 @@
+ 	if sid == 0xffff {
+ 		sid = 0
+ 	}
+-	m, err := iotc.New(iotc.Config{Attempt: x.id, RecordSID: sid, UID: target, License: license, TCPOnly: os.Getenv("TELESCOPE_CLOUD_TCP_ONLY") == "true"})
++	m, err := iotc.New(iotc.Config{Attempt: x.id, RecordSID: sid, UID: target, License: license, TCPOnly: os.Getenv("TELESCOPE_CLOUD_TCP_ONLY") == "true", UDPRelayOnly: os.Getenv("TELESCOPE_CLOUD_UDP_RELAY_ONLY") == "true"})
+ 	if err != nil {
+ 		return nil, session.ErrTransport
+ 	}

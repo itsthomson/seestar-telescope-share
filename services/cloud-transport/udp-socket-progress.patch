@@ -1,0 +1,23 @@
+--- a/internal/edge/iotcedge/iotc_io.go
++++ b/internal/edge/iotcedge/iotc_io.go
+@@ -20,6 +20,9 @@
+ 	// Logger is the caller-owned sink; nil disables diagnostics. Its handler
+ 	// must not block, just as for the enclosing session owner.
+ 	Logger *slog.Logger
++	// SocketDiagnostic enables fixed UDP socket-head aggregate logs.
++	// The zero value retains the original receiver and no observer.
++	SocketDiagnostic bool
+ }
+ 
+ type tcpPath struct {
+--- a/internal/proxy/layers.go
++++ b/internal/proxy/layers.go
+@@ -66,7 +66,7 @@
+ 	s, err := startSelected(ctx, cfg, detail, func(s *Session) sessionedge.Factory {
+ 		s.deviceDetail = detail
+ 		s.telescope = d.DisplayName()
+-		return &factory{s: s, cloud: c, device: d, verify: iotcedge.VerifyIOTCLicense, wire: func(l iotc.License) wireRunner { return &iotcedge.IOTCIO{Mask: l.Mask, Logger: cfg.Logger} }}
++		return &factory{s: s, cloud: c, device: d, verify: iotcedge.VerifyIOTCLicense, wire: func(l iotc.License) wireRunner { return &iotcedge.IOTCIO{Mask: l.Mask, Logger: cfg.Logger, SocketDiagnostic: os.Getenv("TELESCOPE_CLOUD_SOCKET_DIAGNOSTIC") == "true"} }}
+ 	})
+ 	if err != nil {
+ 		c.Close()

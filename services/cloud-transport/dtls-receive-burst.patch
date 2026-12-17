@@ -1,0 +1,92 @@
+diff --git a/internal/edge/dtls_packet.go b/internal/edge/dtls_packet.go
+--- a/internal/edge/dtls_packet.go
++++ b/internal/edge/dtls_packet.go
+@@ -22,8 +22,9 @@
+ var ErrDTLSBudget = errors.New("dtls: control traffic budget exhausted")
+ 
+ // DTLSPackets connects Pion to IOTC datatype-1 datagrams without a UDP socket.
+-// The owner calls Deliver and drains Outgoing. Queues hold at most 32*1388 bytes
+-// each. There is one Pion reader/writer. Close unblocks reads and is idempotent.
++// The owner calls Deliver and drains Outgoing. The default queues hold at most
++// 32*1388 bytes each; an explicitly reserved receive queue may hold 8192 packets.
++// There is one Pion reader/writer. Close unblocks reads and is idempotent.
+ // The mutex protects closure, application admission and control accounting; never held over I/O.
+ type DTLSPackets struct {
+ 	// Logger is installed by the owner before starting workers.
+@@ -45,10 +46,21 @@
+ // NewDTLSPackets constructs a bounded packet path. MTU includes DTLS record
+ // overhead but excludes the IOTC envelope. 256 is a local minimum, 1388 the BIO cap.
+ func NewDTLSPackets(mtu int) (*DTLSPackets, error) {
++	return NewDTLSPacketsWithReceiveCapacity(mtu, 32)
++}
++
++// NewDTLSPacketsWithReceiveCapacity reserves a bounded ciphertext burst queue.
++// A caller choosing more than 32 packets must include its storage in the session
++// budget. The 8192-packet ceiling covers the peer's native 6500-packet window;
++// outgoing capacity, record validation and authenticated admission are unchanged.
++func NewDTLSPacketsWithReceiveCapacity(mtu, receivePackets int) (*DTLSPackets, error) {
+ 	if mtu < 256 || mtu > profile.MaxDatagram {
+ 		return nil, errors.New("dtls: invalid MTU")
+ 	}
+-	return &DTLSPackets{mtu: mtu, rx: make(chan []byte, 32), tx: make(chan []byte, 32), done: make(chan struct{}), readDeadline: deadline.New(), writeDeadline: deadline.New()}, nil
++	if receivePackets < 1 || receivePackets > 8192 {
++		return nil, errors.New("dtls: invalid receive capacity")
++	}
++	return &DTLSPackets{mtu: mtu, rx: make(chan []byte, receivePackets), tx: make(chan []byte, 32), done: make(chan struct{}), readDeadline: deadline.New(), writeDeadline: deadline.New()}, nil
+ }
+ 
+ // Deliver copies one complete IOTC payload. The caller must fail the attempt on
+diff --git a/internal/proxy/layers.go b/internal/proxy/layers.go
+--- a/internal/proxy/layers.go
++++ b/internal/proxy/layers.go
+@@ -114,6 +114,8 @@
+ 		bytes, count := 8<<20, 1024
+ 		if l == session.Tunnel {
+ 			bytes, count = 80<<20, 12288
++		} else if l == session.DTLS {
++			bytes, count = dtlsReceiveBudgetBytes, dtlsReceiveBudgetCount
+ 		} else if l == session.RDT {
+ 			bytes, count = 16<<20, 16384
+ 		}
+@@ -338,7 +340,7 @@
+ 	x.ctx, x.cancel = context.WithCancel(ctx)
+ 	x.username = []byte(a.Username())
+ 	x.password = []byte(a.Password())
+-	x.packets, err = edge.NewDTLSPackets(1388)
++	x.packets, err = runtimeDTLSPackets(1388)
+ 	if err != nil {
+ 		return x.handles[0], err
+ 	}
+diff --git a/internal/proxy/session.go b/internal/proxy/session.go
+--- a/internal/proxy/session.go
++++ b/internal/proxy/session.go
+@@ -105,6 +105,7 @@
+ 	c.Budgets.Layers[session.RDT] = session.Limit{Bytes: 16 << 20, Count: 16384}
+ 	c.Budgets.Total.Bytes = 160 << 20
+ 	c.Budgets.Total.Count = 40960
++	reserveDTLSReceiveBurst(&c)
+ 	f := factory(s)
+ 	go func() {
+ 		err := sessionedge.Run(ctx, c, rng, f, s.in, s)
+diff --git a/internal/proxy/pause_budget_test.go b/internal/proxy/pause_budget_test.go
+--- a/internal/proxy/pause_budget_test.go
++++ b/internal/proxy/pause_budget_test.go
+@@ -10,6 +10,7 @@
+ func TestFactoryRequiresEnlargedTunnelReservation(t *testing.T) {
+ 	for _, limit := range []session.Limit{{Bytes: 24 << 20, Count: 2048}, {Bytes: 24 << 20, Count: 12288}, {Bytes: (80 << 20) - 1, Count: 12288}, {Bytes: 80 << 20, Count: 2048}, {Bytes: 80 << 20, Count: 12287}, {Bytes: 80 << 20, Count: 12288}} {
+ 		b := session.DefaultConfig().Budgets
++		b.Layers[session.DTLS] = session.Limit{Bytes: dtlsReceiveBudgetBytes, Count: dtlsReceiveBudgetCount}
+ 		b.Layers[session.RDT] = session.Limit{Bytes: 16 << 20, Count: 16384}
+ 		b.Layers[session.Tunnel] = limit
+ 		_, err := (&factory{}).New(1, b)
+diff --git a/internal/proxy/fair_pause_reservation_test.go b/internal/proxy/fair_pause_reservation_test.go
+--- a/internal/proxy/fair_pause_reservation_test.go
++++ b/internal/proxy/fair_pause_reservation_test.go
+@@ -9,6 +9,7 @@
+ func TestFactoryByteReservationIndependent(t *testing.T) {
+ 	for _, n := range []int{24 << 20, (80 << 20) - 1, 80 << 20} {
+ 		b := session.DefaultConfig().Budgets
++		b.Layers[session.DTLS] = session.Limit{Bytes: dtlsReceiveBudgetBytes, Count: dtlsReceiveBudgetCount}
+ 		b.Layers[session.RDT] = session.Limit{Bytes: 16 << 20, Count: 16384}
+ 		b.Layers[session.Tunnel] = session.Limit{Bytes: n, Count: 12288}
+ 		_, err := (&factory{}).New(1, b)

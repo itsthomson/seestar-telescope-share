@@ -1,0 +1,36 @@
+.openPhoto { position: absolute; inset: 0; width: 100%; height: 100%; padding: 0; border: 0; background: transparent; color: inherit; cursor: zoom-in; }
+.openPhoto > img, .openPhoto > :global(.sky-art) { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+.openPhoto:focus-visible { outline: 2px solid #b1d6c4; outline-offset: -4px; }
+.openHint { position: absolute; right: 12px; bottom: 12px; display: flex; align-items: center; gap: 6px; padding: 6px 9px; border-radius: 5px; background: #081118dc; color: #d1e1da; font-size: 10px; opacity: 0; transition: opacity .15s; }
+.openPhoto:hover .openHint, .openPhoto:focus-visible .openHint { opacity: 1; }
+.provenance { pointer-events: none; }
+.enhancedBadge { position: absolute; left: 14px; bottom: 12px; display: flex; align-items: center; gap: 5px; padding: 5px 7px; border-radius: 4px; background: #081118dc; color: #b1d6c4; font-size: 9px; pointer-events: none; }
+.titleButton { padding: 0; background: none; border: 0; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.titleButton:hover { color: #b1d6c4; }
+.originalNote { color: #80949d; }
+.viewer { width: min(1440px, calc(100vw - 32px)); max-width: none; height: min(1100px, calc(100dvh - 32px)); max-height: none; margin: auto; padding: 0; overflow: hidden; border: 1px solid #34464d; border-radius: 12px; background: #0b131b; color: #e0e9e8; box-shadow: 0 20px 100px #000b; }
+.viewer::backdrop { background: #03070de6; }
+.viewerContent { height: 100%; display: flex; flex-direction: column; }
+.viewerHeader { display: flex; align-items: center; justify-content: space-between; gap: 15px; padding: 18px 22px 12px; }
+.viewerHeader h2 { margin: 0 0 6px; font: 26px Georgia, "Times New Roman", serif; }
+.viewerHeader p { margin: 0; color: #8da5af; font-size: 11px; }
+.toolbar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; padding: 0 22px 12px; border-bottom: 1px solid #25333c; }
+.versions { display: flex; gap: 3px; padding: 3px; background: #121f28; border: 1px solid #2a3b44; border-radius: 7px; }
+.versions button { display: flex; align-items: center; justify-content: center; gap: 6px; min-height: 32px; padding: 5px 12px; border: 0; border-radius: 4px; background: transparent; color: #8da5af; cursor: pointer; font-size: 11px; }
+.versions button[aria-pressed="true"] { background: #294037; color: #cfebdc; }
+.viewerActions { display: flex; align-items: center; gap: 12px; margin-left: auto; }
+.viewerPhoto { flex: 1; min-height: 0; overflow: auto; display: grid; place-items: center; background: #050a0f; }
+.viewerPhoto > img { width: 100%; height: 100%; min-height: 0; object-fit: contain; }
+.viewerPhoto > :global(.sky-art) { width: 100%; height: 100%; }
+.zoomed { display: block; }
+.zoomed > img { display: block; width: auto; height: auto; max-width: none; max-height: none; margin: auto; }
+.viewerFooter { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 7px; padding: 11px 22px; color: #8ca39b; font-size: 10px; }
+@media (hover: none) { .openHint { opacity: 1; } }
+@media (max-width: 600px) {
+  .viewer { width: calc(100vw - 12px); height: calc(100dvh - 12px); border-radius: 8px; }
+  .viewerHeader { padding: 14px 12px 10px; }
+  .viewerHeader h2 { font-size: 22px; }
+  .toolbar { padding: 0 12px 10px; gap: 8px; }
+  .viewerActions { gap: 9px; }
+  .viewerFooter { padding: 10px 12px; }
+}

@@ -1,0 +1,20 @@
+--- a/internal/edge/iotcedge/iotc_io.go
++++ b/internal/edge/iotcedge/iotc_io.go
+@@ -51,16 +51,7 @@
+ 	}()
+ 	wg.Go(func() { <-ctx.Done(); udp.Close() })
+ 	wg.Go(func() {
+-		b := make([]byte, iotc.MaxPacket+1)
+-		for {
+-			n, addr, err := udp.ReadFromUDPAddrPort(b)
+-			if err != nil {
+-				return
+-			}
+-			if !emit(iotc.Event{Kind: iotc.Wire, Link: iotc.Link{Address: addr}, Data: append([]byte(nil), b[:n]...), Marker: marker()}) {
+-				return
+-			}
+-		}
++		x.receiveUDP(ctx, udp, emit)
+ 	})
+ 	for {
+ 		select {

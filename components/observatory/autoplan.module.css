@@ -1,0 +1,9 @@
+.settings{margin-top:24px;padding-top:24px;border-top:1px solid var(--border,#293b47);min-width:0}
+.settings h3{font-size:16px;margin:0 0 10px}.settings h4{font-size:15px;margin:0 0 10px}
+.importForm{margin-top:16px}.importForm>label{display:block;font-size:13px;margin-bottom:8px}
+.inputRow{display:flex;gap:8px;flex-wrap:wrap}.inputRow input{flex:1 1 240px;min-width:0;border:1px solid var(--border,#293b47);border-radius:6px;background:transparent;color:inherit;padding:10px 12px;font:inherit;font-size:13px}
+.preview{margin-top:20px;padding:16px;border:1px solid var(--border,#293b47);border-radius:8px}
+.tableWrap{overflow:auto;margin:14px 0}.table{width:100%;border-collapse:collapse;text-align:left;font-size:13px}.table caption{text-align:left;margin-bottom:12px;color:var(--muted-foreground,#95a8b2)}
+.table th{font-size:11px;font-weight:500;letter-spacing:.06em;text-transform:uppercase;padding:0 12px 8px 0}.table td{padding:12px 12px 12px 0;vertical-align:top;border-top:1px solid var(--border,#293b47)}.table td span{display:block;font-size:12px;color:var(--muted-foreground,#95a8b2);margin-top:4px}
+.repeat{display:flex;align-items:center;gap:8px;font-size:13px;margin:16px 0}.repeat input{accent-color:#acd6c8}
+.active{margin:20px 0 12px;font-size:13px}.settings summary{font-size:13px;cursor:pointer;margin:12px 0}.settings button{max-width:100%}

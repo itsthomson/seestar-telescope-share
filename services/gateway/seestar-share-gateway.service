@@ -1,0 +1,23 @@
+[Unit]
+Description=Seestar Share read-only telescope gateway
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=seestar
+Group=seestar
+WorkingDirectory=/opt/seestar-share/services/gateway
+EnvironmentFile=/etc/seestar-share/gateway.env
+ExecStart=/usr/bin/python3 /opt/seestar-share/services/gateway/gateway.py
+Restart=on-failure
+RestartSec=10
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+StateDirectory=seestar-share
+Environment=GATEWAY_JOURNAL=/var/lib/seestar-share/gateway.sqlite
+
+[Install]
+WantedBy=multi-user.target

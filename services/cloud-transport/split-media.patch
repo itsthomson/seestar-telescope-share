@@ -1,0 +1,171 @@
+diff --git a/internal/proxy/layers.go b/internal/proxy/layers.go
+--- a/internal/proxy/layers.go
++++ b/internal/proxy/layers.go
+@@ -86,11 +86,14 @@
+ type wireRunner = WireRunner
+ 
+ type factory struct {
+-	s      *Session
+-	cloud  *cloudhttp.Client
+-	device cloudhttp.Device
+-	verify func(string) (iotc.License, error)
+-	wire   func(iotc.License) wireRunner
++	borrowed       *cloud.Allocation
++	borrowedParent context.Context
++	mediaStarter   func(context.Context, cloud.Allocation) (mediaOwner, error)
++	s              *Session
++	cloud          *cloudhttp.Client
++	device         cloudhttp.Device
++	verify         func(string) (iotc.License, error)
++	wire           func(iotc.License) wireRunner
+ }
+ 
+ func (f *factory) license(s string) (iotc.License, error) {
+@@ -105,7 +108,12 @@
+ }
+ 
+ // Close joins the account owner after all attempts have released their leases.
+-func (f *factory) Close() error { f.cloud.Close(); return nil }
++func (f *factory) Close() error {
++	if f.cloud != nil {
++		f.cloud.Close()
++	}
++	return nil
++}
+ 
+ func (f *factory) Work() <-chan func(core.Instant) { return f.s.Work() }
+ func (f *factory) New(id uint64, b session.Budgets) (sessionedge.Layers, error) {
+@@ -133,7 +141,7 @@
+ 	for i := range x.handles {
+ 		x.handles[i] = &layerHandle{x: x, notices: make(chan session.Event, 1)}
+ 	}
+-	return sessionedge.Layers{Cloud: &allocator{f.cloud, f.device}, Rendezvous: x, DTLS: x, RDT: x, Tunnel: x}, nil
++	return sessionedge.Layers{Cloud: f.deviceAllocator(), Rendezvous: x, DTLS: x, RDT: x, Tunnel: x}, nil
+ }
+ 
+ type allocator struct {
+@@ -216,7 +224,12 @@
+ // stack state below is accessed only by the session owner, except explicitly
+ // worker-owned resources (ctx/cancel/wg, secure, packet queues and phase channels).
+ type stack struct {
++	allocation         cloud.Allocation
++	mediaMu            sync.Mutex
++	media              *mediaRoute
++	mediaStarted       bool
++	closeResult        error
+ 	progress           transportProgress
+ 	ingressDiscards    uint64
+ 	discardNext        core.Instant
+ 	discardLast        [132]uint64
+@@ -292,6 +305,7 @@
+ 		if x.cancel != nil {
+ 			x.cancel()
+ 		}
++		x.closeResult = errors.Join(x.closeResult, x.closeMedia())
+ 		if x.packets != nil {
+ 			x.packets.Close()
+ 		}
+@@ -305,16 +319,16 @@
+ 			}
+ 		}
+ 	})
+-	return nil
++	return x.closeResult
+ }
+ func (x *stack) Dial(ctx context.Context, l sessionedge.Lease) (result sessionedge.Transport, err error) {
+ 	finish := diagnostic.Operation(diagnostic.Lifecycle(x.f.s.logger), "rendezvous")
+ 	defer func() { finish(err) }()
+-	lease, ok := l.(cloudLease)
++	a, ok := allocationForTunnel(l)
+ 	if !ok {
+ 		return nil, sessionedge.ErrAdapter
+ 	}
+-	a := lease.Allocation()
++	x.allocation = a
+ 	license, err := x.f.license(string(a.License()))
+ 	if err != nil {
+ 		return nil, diagnostic.Wrap("rendezvous", "invalid_license", err)
+@@ -470,7 +484,15 @@
+ 		x.drive(layerEvent{t: &p2ptunnel.Event{Kind: p2ptunnel.Start}}, now)
+ 		x.drive(layerEvent{r: &rdt.Event{Kind: rdt.Read, Count: p2ptunnel.MaxInput}}, now)
+ 	})
+-	return x.handles[3], x.wait(ctx, 2)
++	if err := x.wait(ctx, 2); err != nil {
++		return x.handles[3], err
++	}
++	if x.f.s.splitMedia {
++		if err := x.startMedia(); err != nil {
++			return x.handles[3], err
++		}
++	}
++	return x.handles[3], nil
+ }
+ 
+ // runtimeTunnelConfig is local policy; thresholds are not negotiated credit.
+diff --git a/internal/proxy/session.go b/internal/proxy/session.go
+--- a/internal/proxy/session.go
++++ b/internal/proxy/session.go
+@@ -34,7 +34,9 @@
+ // Config is local session policy. Zero Idle holds a session eagerly; a positive
+ // Idle allocates on first demand and releases after the last client leaves.
+ type Config struct {
+-	Status *Status // Optional nonblocking status projection.
++	// SplitMedia uses two native sessions under one eagerly owned cloud allocation.
++	SplitMedia bool
++	Status     *Status // Optional nonblocking status projection.
+ 	// LANDiscovery loads selected cloud identity before starting the owner.
+ 	// This requests detail only; even in lazy mode it makes no allocation.
+ 	LANDiscovery bool
+@@ -51,6 +53,8 @@
+ // construct one per device, and always Close it, including after a failed dial.
+ // Protocol state is owned by sessionedge.Run; mu protects only API registrations.
+ type Session struct {
++	splitMedia               bool
++	media                    atomic.Pointer[mediaRoute]
+ 	status                   *Status
+ 	discardStack             atomic.Pointer[stack] // published by the attempt worker; drained by the owner after join
+ 	discardNext              core.Instant
+@@ -81,13 +85,16 @@
+ }
+ 
+ func startWithRNG(ctx context.Context, cfg Config, factory func(*Session) sessionedge.Factory, rng session.RNG) (*Session, error) {
++	if cfg.SplitMedia && cfg.Idle != 0 {
++		return nil, &diagnostic.OptionError{Option: "TELESCOPE_CLOUD_SPLIT_MEDIA", Rule: "requires eager --idle 0"}
++	}
+ 	if cfg.Idle < 0 {
+ 		return nil, &diagnostic.OptionError{Option: "--idle", Rule: "duration must be nonnegative", Value: cfg.Idle.String()}
+ 	}
+ 	if cfg.PauseThreshold < 0 || cfg.PauseThreshold == 1 || cfg.PauseThreshold > MaxPauseThreshold {
+ 		return nil, &diagnostic.OptionError{Option: "--pause-threshold", Rule: "byte count must be 2..8388608 (zero selects default)", Value: strconv.Itoa(cfg.PauseThreshold)}
+ 	}
+-	s := &Session{status: cfg.Status, lazy: cfg.Idle > 0, tunnelConfig: runtimeTunnelConfig(cfg.PauseThreshold), logger: cfg.Logger, clients: make(map[uint64]*stream), in: make(chan session.Event, 257), work: make(chan func(core.Instant), 128), done: make(chan struct{})}
++	s := &Session{splitMedia: cfg.SplitMedia, status: cfg.Status, lazy: cfg.Idle > 0, tunnelConfig: runtimeTunnelConfig(cfg.PauseThreshold), logger: cfg.Logger, clients: make(map[uint64]*stream), in: make(chan session.Event, 257), work: make(chan func(core.Instant), 128), done: make(chan struct{})}
+ 	ctx, s.cancel = context.WithCancel(ctx)
+ 	c := session.DefaultConfig()
+ 	c.Idle = cfg.Idle
+@@ -163,6 +170,13 @@
+ 	if port == 0 {
+ 		return nil, errors.New("proxy: invalid device port")
+ 	}
++	if s.splitMedia && mediaPort(port) {
++		route := s.media.Load()
++		if route == nil {
++			return nil, session.ErrClosed
++		}
++		return route.DialPort(ctx, port)
++	}
+ 	s.mu.Lock()
+ 	select {
+ 	case <-s.done:
+diff --git a/cmd/seestar-wormhole/main.go b/cmd/seestar-wormhole/main.go
+--- a/cmd/seestar-wormhole/main.go
++++ b/cmd/seestar-wormhole/main.go
+@@ -338,7 +338,7 @@
+ 		defer discovery.Close()
+ 	}
+ 	phase = "session"
+-	s, err := newSession(ctx, proxy.Config{LANDiscovery: o.lanDiscovery, Serial: o.serial, Model: o.model, StateDir: o.stateDir, PauseThreshold: o.pauseThreshold, Idle: o.idle, Logger: logger})
++	s, err := newSession(ctx, proxy.Config{SplitMedia: os.Getenv("TELESCOPE_CLOUD_SPLIT_MEDIA") == "true", LANDiscovery: o.lanDiscovery, Serial: o.serial, Model: o.model, StateDir: o.stateDir, PauseThreshold: o.pauseThreshold, Idle: o.idle, Logger: logger})
+ 	if err != nil {
+ 		return err
+ 	}

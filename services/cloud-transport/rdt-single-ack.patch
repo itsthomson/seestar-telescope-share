@@ -1,0 +1,41 @@
+diff --git a/internal/rdt/machine.go b/internal/rdt/machine.go
+--- a/internal/rdt/machine.go
++++ b/internal/rdt/machine.go
+@@ -14,6 +14,9 @@
+ // IOTCVersion selects the creation receipt rule in the Creation state
+ // machine. Start is valid only after the authenticated packet transport is ready.
+ type Config struct {
++	// SingleACK is an explicit interoperability experiment. Native R65 accepts
++	// exact DATA_ACK even when the receiver advertises wire version 5.
++	SingleACK                                          bool
+ 	SendCapacity                                       int // zero: immediate handoff; positive: outstanding Send actions until SendComplete
+ 	LocalID, PreviousRemoteID, IOTCVersion             byte
+ 	MaxPayload, TXBytes, TXPackets, RXBytes, RXPackets int
+@@ -593,7 +596,7 @@
+ 		m.ack(p, UrgentACK)
+ 		return
+ 	}
+-	if m.peerVersion <= 4 {
++	if m.peerVersion <= 4 || m.cfg.SingleACK {
+ 		m.ack(p, DataACK)
+ 		return
+ 	}
+diff --git a/internal/proxy/layers.go b/internal/proxy/layers.go
+--- a/internal/proxy/layers.go
++++ b/internal/proxy/layers.go
+@@ -6,6 +6,7 @@
+ 	"encoding/binary"
+ 	"errors"
+ 	mathrand "math/rand/v2"
++	"os"
+ 	"slices"
+ 	"sync"
+ 	"sync/atomic"
+@@ -430,6 +431,7 @@
+ // https://github.com/zmerlynn/seestar-spec/blob/v1/spec/transport/rdt/reliability.md#window-and-pacing
+ func runtimeRDTConfig() rdt.Config {
+ 	cfg := rdt.DefaultConfig()
++	cfg.SingleACK = os.Getenv("TELESCOPE_RDT_SINGLE_ACK") == "true"
+ 	cfg.TXPackets = 256
+ 	cfg.SendCapacity = 16
+ 	// The device can send up to 6500 packets without negotiated receive credit.

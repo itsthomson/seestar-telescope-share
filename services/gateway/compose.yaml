@@ -1,0 +1,63 @@
+name: seestar-share
+services:
+  gateway:
+    build:
+      context: ../..
+      dockerfile: services/gateway/Dockerfile
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8080:8080"
+    environment:
+      GATEWAY_TOKEN_FILE: /run/secrets/gateway_token
+      ALPACA_BASE_URL: ${ALPACA_BASE_URL:-http://seestar-alp:5555}
+      ALPACA_DEVICE_NUMBER: ${ALPACA_DEVICE_NUMBER:-1}
+      LIVE_CONTROL_ENABLED: "false"
+    secrets: [gateway_token]
+    volumes:
+      - gateway_state:/app/state
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import pathlib,urllib.request; token=pathlib.Path('/run/secrets/gateway_token').read_text().strip(); urllib.request.urlopen(urllib.request.Request('http://127.0.0.1:8080/health',headers={'Authorization':'Bearer '+token}),timeout=3).read()"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+  wormhole:
+    profiles: [bridge]
+    build:
+      context: https://github.com/zmerlynn/seestar-wormhole.git#5f781a4788a975788bf0405f3e32ca3157f1efb3
+      dockerfile: Containerfile
+    restart: unless-stopped
+    environment:
+      SEESTAR_EMAIL: ${SEESTAR_EMAIL:-}
+      SEESTAR_PASSWORD: ${SEESTAR_PASSWORD:-}
+    # No published ports. Only private service-network clients can connect.
+    volumes:
+      - ${WORMHOLE_STATE_DIR:-./state/wormhole}:/state
+    stop_signal: SIGINT
+    stop_grace_period: 150s
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+  seestar-alp:
+    profiles: [bridge]
+    build:
+      context: https://github.com/smart-underworld/seestar_alp.git#7a2349e771c993cfa004572389870aede21f925f
+      dockerfile: docker/Dockerfile
+      args:
+        ASTRO_PLATFORM: ALPACA
+    restart: unless-stopped
+    environment:
+      TZ: America/Chicago
+    volumes:
+      - ${SEESTAR_ALP_CONFIG:-./seestar-alp.toml}:/home/seestar/seestar_alp/device/config.toml:ro
+    depends_on: [wormhole]
+    # HTTP and telescope ports are never published to the host or internet.
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+secrets:
+  gateway_token:
+    file: ${GATEWAY_TOKEN_FILE:-./gateway-token.txt}
+volumes:
+  gateway_state:

@@ -1,0 +1,46 @@
+{
+  "schemaVersion": 1,
+  "source": "OpenNGC",
+  "author": "Mattia Verga and contributors",
+  "sourceUrl": "https://github.com/mattiaverga/OpenNGC/tree/be3cd6c5498806a2fbb2f7e0452ef802dbb02be0",
+  "license": "CC-BY-SA-4.0",
+  "licenseUrl": "https://creativecommons.org/licenses/by-sa/4.0/",
+  "revision": "be3cd6c5498806a2fbb2f7e0452ef802dbb02be0",
+  "positionEpoch": "J2000",
+  "changes": "Selected object classes and reachable declinations; converted sexagesimal coordinates to decimal units; selected unambiguous Messier IDs; merged explicit duplicate aliases; retained available magnitudes and sizes.",
+  "sourceFiles": [
+    {
+      "path": "database_files/NGC.csv",
+      "sha256": "54abea0b57b0a103831bfc7a8e3a99a23acfbf4bb581fcf3d8af539cbb826c84"
+    },
+    {
+      "path": "database_files/addendum.csv",
+      "sha256": "c93f983dda6780b76b7b2e9271a856a892627710148a982ee98101a54c642fdd"
+    }
+  ],
+  "siteLatitudeDegrees": 31.5475,
+  "minimumAltitudeDegrees": 30.0,
+  "minimumDeclinationDegrees": -28.4525,
+  "coverage": "NGC/IC plus OpenNGC addendum; galaxies, nebulae and star clusters with valid J2000 coordinates and geometric transit altitude at least 30 degrees. No magnitude cutoff.",
+  "excludedCoordinateObjects": [
+    "IC3322A"
+  ],
+  "counts": {
+    "Galaxy": 9044,
+    "Nebula": 280,
+    "Star cluster": 419,
+    "duplicateAliasesMerged": 566,
+    "excludedCoordinates": 1,
+    "excludedHorizon": 2415,
+    "excludedType": 1875,
+    "selectedRows": 9743,
+    "sourceRows": 14034
+  },
+  "derivedSha256": "20772767ff4589618c0682d38c32857977f39cef847fcfddc20eed1c5ee87237",
+  "distribution": {
+    "format": "openngc-shards-v1",
+    "index": "openngc-index.json",
+    "parts": 54,
+    "maximumShardBytes": 65536
+  }
+}

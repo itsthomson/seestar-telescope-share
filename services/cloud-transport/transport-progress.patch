@@ -1,0 +1,63 @@
+diff --git a/internal/proxy/layers.go b/internal/proxy/layers.go
+--- a/internal/proxy/layers.go
++++ b/internal/proxy/layers.go
+@@ -214,6 +214,7 @@
+ // stack state below is accessed only by the session owner, except explicitly
+ // worker-owned resources (ctx/cancel/wg, secure, packet queues and phase channels).
+ type stack struct {
++	progress           transportProgress
+ 	ingressDiscards    uint64
+ 	discardNext        core.Instant
+ 	discardLast        [132]uint64
+diff --git a/internal/proxy/compose.go b/internal/proxy/compose.go
+--- a/internal/proxy/compose.go
++++ b/internal/proxy/compose.go
+@@ -149,6 +149,7 @@
+ 		copy(x.queue[index:], x.queue[index+1:])
+ 		x.queue[len(x.queue)-1] = layerEvent{}
+ 		x.queue = x.queue[:len(x.queue)-1]
++		x.recordTransportInput(e)
+ 		switch {
+ 		case e.i != nil && x.iotc != nil:
+ 			before := x.iotc.State()
+@@ -204,6 +205,7 @@
+ 	}
+ }
+ func (x *stack) iotcAction(a iotc.Action) {
++	x.recordTransportIOTCAction(a)
+ 	switch a.Kind {
+ 	case iotc.RelayProgressChanged:
+ 		x.relayDiagnostic("relay_progress", a.Progress, 0)
+@@ -252,6 +254,7 @@
+ 	}
+ }
+ func (x *stack) rdtAction(a rdt.Action) {
++	x.recordTransportAction(a)
+ 	switch a.Kind {
+ 	case rdt.Send:
+ 		select {
+diff --git a/internal/proxy/diagnostic.go b/internal/proxy/diagnostic.go
+--- a/internal/proxy/diagnostic.go
++++ b/internal/proxy/diagnostic.go
+@@ -34,6 +34,10 @@
+ }
+ 
+ func (x *stack) pathChosen(a iotc.Action) {
++	x.progress.transport = "udp"
++	if a.Link.Transport == iotc.TCP {
++		x.progress.transport = "tcp"
++	}
+ 	if x.f.s.logger == nil {
+ 		return
+ 	}
+diff --git a/internal/proxy/discards.go b/internal/proxy/discards.go
+--- a/internal/proxy/discards.go
++++ b/internal/proxy/discards.go
+@@ -31,6 +31,7 @@
+ 	if x.f == nil || x.f.s == nil || x.f.s.logger == nil {
+ 		return
+ 	}
++	x.transportProgressSummary()
+ 	if x.iotc != nil {
+ 		for i, n := range x.iotc.Discards() {
+ 			x.discardCount(39+i, n)
