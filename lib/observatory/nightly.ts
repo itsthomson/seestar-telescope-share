@@ -7,7 +7,7 @@ export const NIGHTLY_CAPTURE_MINUTES = 25;
 // A private runtime journal, like the hardware-acceptance journal. It contains
 // no telescope credentials and is intentionally absent from public state.
 export function nightlySchema(db: SqlDatabase) {
-  return [db.prepare(`CREATE TABLE IF NOT EXISTS _seestar_nightly (
+  return [db.prepare(voteSchema),db.prepare(`CREATE TABLE IF NOT EXISTS _seestar_nightly (
     id TEXT PRIMARY KEY CHECK(id='primary'), operator_id TEXT, activation_id TEXT,
     enabled INTEGER NOT NULL DEFAULT 0, human_activity_at INTEGER NOT NULL DEFAULT 0,
     status TEXT NOT NULL DEFAULT 'disabled', blocked_reason TEXT NOT NULL DEFAULT '',
@@ -64,4 +64,16 @@ export async function setNightlyEnabled(db: SqlDatabase, enabled: boolean, actor
     db.prepare("INSERT INTO audit(id,actor_id,actor,action,detail,created_at) SELECT ?,?,?,'nightly',?,? WHERE changes()=1").bind(auditId,actorId,actorName,enabled ? "Enabled nightly observing" : "Paused nightly observing; waiting for guarded handback",now),
   ]);
   return result[0].results[0]?.allowed===1;
+}
+
+export const voteSchema = `CREATE TABLE IF NOT EXISTS sky_votes(
+  mode TEXT, user_id TEXT, night TEXT, target_id TEXT, created_at INTEGER,
+  PRIMARY KEY(mode,user_id))`;
+
+// Ballots expire at site noon or when the requested object gets a turn.
+export function pendingVotes(db:SqlDatabase,mode:string,night:string,userId:string) {
+  return db.prepare(`SELECT v.target_id AS id,count(*) AS votes,max(v.user_id=?) AS mine
+    FROM sky_votes v WHERE v.mode=? AND v.night=? AND NOT EXISTS
+    (SELECT 1 FROM runs r WHERE r.mode=v.mode AND r.target_id=v.target_id AND r.started_at>=v.created_at)
+    GROUP BY v.target_id ORDER BY votes DESC,min(v.created_at),v.target_id`).bind(userId,mode,night);
 }

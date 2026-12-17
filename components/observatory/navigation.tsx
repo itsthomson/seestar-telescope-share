@@ -4,8 +4,8 @@ import { useEffect, useId, useRef, useState } from "react";
 import { ChevronDown, CircleHelp, Clock3, Copy, LogOut, Settings2, Sparkles } from "lucide-react";
 import styles from "./navigation.module.css";
 
-type ObservatoryTab = "observe" | "gallery" | "activity" | "access";
-const primaryTabs = [{ id: "observe", label: "Observe" }, { id: "gallery", label: "Gallery" }, { id: "activity", label: "Activity" }] as const;
+type ObservatoryTab = "observe" | "explore" | "gallery" | "activity" | "access";
+const primaryTabs = [{ id: "observe", label: "Observe" }, { id: "explore", label: "Explore" }, { id: "gallery", label: "Gallery" }, { id: "activity", label: "Activity" }] as const;
 type HeaderProps = {
   tab: ObservatoryTab; onTabChange: (tab: ObservatoryTab) => void;
   name?: string; isOwner: boolean; busy: boolean;
@@ -74,7 +74,7 @@ export function ObservatoryHeader({ tab, onTabChange, name, isOwner, busy, onSha
 }
 
 export function ObservatoryHeading({ tab, clock }: { tab: ObservatoryTab; clock: string }) {
-  const title = tab === "observe" ? "Observatory" : tab === "gallery" ? "Gallery" : tab === "activity" ? "Activity" : "Settings";
+  const title = tab === "observe" ? "Observatory" : tab === "explore" ? "Explore" : tab === "gallery" ? "Gallery" : tab === "activity" ? "Activity" : "Settings";
   return <div className={styles.heading}>
     <div><h1>{title}</h1><p>Starfront <span>·</span> Rockwood, Texas</p></div>
     <div className={styles.time} title="Observatory time · America/Chicago"><Clock3 size={14} aria-hidden="true"/><time dateTime={clock || undefined} aria-label={`Observatory time: ${clock ? clock.slice(0, 5) : "checking"} Central Time`}>{clock ? clock.slice(0, 5) : "--:--"}<span> CT</span></time></div>

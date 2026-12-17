@@ -6,7 +6,7 @@ import { pathToFileURL } from "node:url";
 import { SqliteDatabase } from "../db/sqlite.ts";
 import { portalConfig } from "../lib/auth/config.ts";
 import { decryptPortalCredentials } from "../lib/auth/credentials.ts";
-import { ensureNightlyState, NIGHTLY_CAPTURE_MINUTES, NIGHTLY_IDLE_MS, NIGHTLY_NAME } from "../lib/observatory/nightly.ts";
+import { pendingVotes, ensureNightlyState, NIGHTLY_CAPTURE_MINUTES, NIGHTLY_IDLE_MS, NIGHTLY_NAME } from "../lib/observatory/nightly.ts";
 import { currentPlanSlot, planCaptureMinutes, planNight } from "../lib/observatory/autoplan-schedule.ts";
 import { acceptanceHttp } from "./hardware-acceptance.mjs";
 
@@ -96,7 +96,25 @@ export class NightlyObserver {
     record.planRevision=setting.revision;record.planSelection=null;
     if(!setting.active) {
       const leaseEnd = state.lease ? Date.parse(state.lease.expiresAt) : Infinity;
-      return this.safe(state) ? chooseNightlyCapture(state.targets, this.now(), record.counts, leaseEnd) : null;
+      if(!this.safe(state))return null;
+      const rows=await pendingVotes(this.db,this.config.mode,planNight(this.now()),record.userId).all();
+      const ids=rows.results.slice(0,8).map(v=>v.id);
+      const pool=new Map(state.targets.map(t=>[t.id,t]));
+      const missing=ids.filter(id=>!pool.has(id));
+      if(missing.length){
+        // One catalog-only lookup for picks outside the compact status pool.
+        const reply=await this.request("/api/observatory/explore?targets="+encodeURIComponent(missing.join(",")),record);
+        if(reply.status===200){
+          const targets=JSON.parse(reply.bytes.toString("utf8"));
+          if(Array.isArray(targets))for(const t of targets)if(missing.includes(t.id))pool.set(t.id,t);
+        }
+      }
+      for(const id of ids){
+        const target=pool.get(id);
+        const choice=target&&chooseNightlyCapture([target],this.now(),record.counts,leaseEnd);
+        if(choice)return choice;
+      }
+      return chooseNightlyCapture(state.targets, this.now(), record.counts, leaseEnd);
     }
     const plan=JSON.parse(setting.active),slot=currentPlanSlot(plan,this.now());
     if(!slot)return null;

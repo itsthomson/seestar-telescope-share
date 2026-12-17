@@ -1,3 +1,4 @@
+import { smokeExplore } from "./smoke-explore.mjs";
 import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -103,6 +104,15 @@ try {
   const first = await stateFor(firstCookie), second = await stateFor(secondCookie);
   assert.equal(first.user.role, "operator"); assert.equal(second.user.role, "operator");
   assert.notEqual(first.user.id, second.user.id); assert.notEqual(firstCookie, secondCookie); assert.equal(first.user.name, "Ada Lovelace"); assert.equal(second.user.name, "Grace Hopper"); checked();
+  const explore="/api/observatory/explore";
+  assert.equal((await request(explore)).status,401);
+  const chart=await request(explore+"?sky=1",{cookie:firstCookie});
+  assert.equal(chart.status,200);
+  assert.ok((await chart.json()).some(t=>t.id==="hip32349"));checked();
+  const saved=await request(explore,{cookie:firstCookie,body:{kind:"save",target:"m31",on:true}});
+  assert.equal(saved.status,200);
+  assert.deepEqual((await saved.json()).saved,["m31"]);
+  assert.deepEqual((await (await request(explore,{cookie:secondCookie})).json()).saved,[]);checked();
   assert.equal((await request("/api/observatory/chat")).status,401);checked();
   const chatBody={id:randomUUID(),text:"Synthetic simulator chat message"};
   const chatSend=await request("/api/observatory/chat",{cookie:firstCookie,body:chatBody});assert.equal(chatSend.status,201);const chatMessage=(await chatSend.json()).message;assert.equal(chatMessage.author,"Ada Lovelace");checked();
@@ -153,6 +163,7 @@ try {
   state = await stateFor(ownerCookie); assert.equal(state.captures.length, 1); assert.equal(state.user.role, "owner");
   assert.equal((await stateFor(firstCookie)).user.id, first.user.id); checked();
   const persistedChat=await (await request("/api/observatory/chat",{cookie:secondCookie})).json();assert.equal(persistedChat.messages[0].id,chatBody.id);checked();
+  await smokeExplore(address, firstCookie);
   // A chosen short shared passphrase is set through the authenticated owner API.
   // Synthetic fixture only: no real production password is embedded in source.
   const chosenPassword = "ambermoon";
