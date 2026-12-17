@@ -38,7 +38,7 @@ function Photo({ capture, photo, lazy = false }: { capture: Capture; photo: Retu
   return photo.available ? <img key={photo.source} src={photo.source} alt={`${photo.enhanced ? "Enhanced" : "Original"} telescope image of ${capture.targetName}`} loading={lazy ? "lazy" : "eager"} decoding="async" onLoad={photo.onLoad} onError={photo.onError}/> : <div className="capture-image-placeholder" role="img" aria-label={`Photo unavailable for ${capture.targetName}`}><Telescope size={30} strokeWidth={1}/><span>Photo unavailable</span></div>;
 }
 
-function CaptureCard({ capture, onOpen }: { capture: Capture; onOpen: () => void }) {
+function CaptureCard({ capture, onOpen, edit }: { edit:(id:string)=>void; capture: Capture; onOpen: () => void }) {
   const photo = useCapturePhoto(capture);
   const frames = captureFrameDescription(capture);
   return <article className="capture-card panel">
@@ -51,11 +51,11 @@ function CaptureCard({ capture, onOpen }: { capture: Capture; onOpen: () => void
       {capture.mode === "live" && photo.ready && photo.enhanced && <span className={styles.enhancedBadge}><Sparkles size={11}/>Auto enhanced</span>}
     </div>
     <div className="capture-info"><div><h3><button className={styles.titleButton} onClick={onOpen}>{capture.targetName}</button></h3><p>{captureDate(capture.capturedAt)}{capture.imageSource !== "verified_preview" && <> · {sessionDuration(capture.durationSeconds)} session</>} · <span title={frames.detail}>{frames.label}</span></p></div><a className="icon-button download-button" href={photo.downloadUrl} aria-label={`Download ${photo.enhanced ? "enhanced " : ""}${capture.targetName}`} download><ArrowDownToLine size={17}/></a></div>
-    <p className="capture-by">Captured by {capture.requestedBy}{capture.mode === "live" && photo.enhancementFailed && <span className={styles.originalNote}> · Original image</span>}</p>
+    <p className="capture-by">Captured by {capture.requestedBy} · <button className="text-button" onClick={()=>edit(capture.id)}>Open darkroom</button>{capture.mode === "live" && photo.enhancementFailed && <span className={styles.originalNote}> · Original image</span>}</p>
   </article>;
 }
 
-function CaptureViewer({ capture, onClose }: { capture: Capture; onClose: () => void }) {
+function CaptureViewer({ capture, onClose, edit }: { edit:(id:string)=>void; capture: Capture; onClose: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [enhance, setEnhance] = useState(true);
   const [zoom, setZoom] = useState(false);
@@ -81,13 +81,13 @@ function CaptureViewer({ capture, onClose }: { capture: Capture; onClose: () => 
         </div>
       </div>
       <div className={`${styles.viewerPhoto} ${zoom ? styles.zoomed : ""}`}><Photo capture={capture} photo={photo}/></div>
-      <footer className={styles.viewerFooter}><span>{capture.mode === "simulator" ? "Simulated capture · illustrative imagery" : !photo.available ? "Photo unavailable" : photo.enhancementFailed ? "Enhancement unavailable · showing original" : photo.enhanced ? photo.ready ? "Auto enhanced · noise reduced, color and contrast adjusted" : "Preparing enhanced image…" : "Original telescope image"}</span><span>Captured by {capture.requestedBy}</span></footer>
+      <footer className={styles.viewerFooter}><span>{capture.mode === "simulator" ? "Simulated capture · illustrative imagery" : !photo.available ? "Photo unavailable" : photo.enhancementFailed ? "Enhancement unavailable · showing original" : photo.enhanced ? photo.ready ? "Auto enhanced · noise reduced, color and contrast adjusted" : "Preparing enhanced image…" : "Original telescope image"}</span><span>Captured by {capture.requestedBy} · <button className="text-button" onClick={()=>edit(capture.id)}>Open darkroom</button></span></footer>
     </div>
   </dialog>;
 }
 
-export default function CaptureGallery({ captures }: { captures: Capture[] }) {
+export default function CaptureGallery({ captures, edit }: { captures: Capture[]; edit:(id:string)=>void }) {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const selected = captures.find(capture => capture.id === selectedId);
-  return <><div className="gallery-grid">{captures.map(capture => <CaptureCard key={`${capture.id}:${captureImageVersion(capture)}`} capture={capture} onOpen={() => setSelectedId(capture.id)}/>)}</div>{selected && <CaptureViewer key={`${selected.id}:${captureImageVersion(selected)}`} capture={selected} onClose={() => setSelectedId(null)}/>}</>;
+  return <><div className="gallery-grid">{captures.map(capture => <CaptureCard edit={edit} key={`${capture.id}:${captureImageVersion(capture)}`} capture={capture} onOpen={() => setSelectedId(capture.id)}/>)}</div>{selected && <CaptureViewer edit={edit} key={`${selected.id}:${captureImageVersion(selected)}`} capture={selected} onClose={() => setSelectedId(null)}/>}</>;
 }

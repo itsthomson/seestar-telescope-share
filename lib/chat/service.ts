@@ -12,9 +12,9 @@ const PAGE_SIZE=50;
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 type Row = { sequence:number; id:string; user_id:string; author:string; body:string; created_at:number };
 const messageFor=(row:Row,userId:string):ChatMessage=>({id:row.id,sequence:row.sequence,author:row.author,text:row.body,createdAt:new Date(row.created_at).toISOString(),mine:row.user_id===userId});
-const denied=()=>new ObservatoryError("unauthenticated","Sign in to use observatory chat.",401);
+const denied=()=>new ObservatoryError("unauthenticated","Sign in to use the observatory.",401);
 
-async function identity(db:SqlDatabase,config:PortalConfig|null,request:Request,now:number) {
+export async function identity(db:SqlDatabase,config:PortalConfig|null,request:Request,now:number) {
   const token=sessionTokenFromCookie(request.headers.get("cookie"));
   if(!token)throw denied();
   // Capture the credential generation before authentication, then bind it to

@@ -370,3 +370,25 @@ test("atomic admission fences a replaced schedule, wrong imported target, expire
     assert.equal(await reserveRun(f.db,{id:randomUUID(),targetId:"m45",userId:bot,email:`${bot}@portal.invalid`,name:"Nightly autopilot",now:f.now(),end:f.now()+900_000,durationMinutes:15,generation:Number(control.generation),mode:"simulator"}),false);
   });
 });
+
+test("automatic voting prefers eligible targets only and respects scheduled plans and roof safety",async t=>{
+  const f=await fixture(t),now=f.now(),night=observingNight(now);
+  const vote=f.db.raw.prepare("INSERT INTO sky_votes VALUES('simulator',?,?,?,?)");
+  vote.run("a",night,"m31",now);
+  vote.run("b",night,"m31",now);
+  vote.run("c",night,"m45",now);
+  const target={type:"Galaxy",minimumMinutes:15,observingWindows:[{startsAt:new Date(now).toISOString(),endsAt:new Date(now+3600000).toISOString()}]};
+  const state={roof:{updatedAt:new Date(now).toISOString(),status:"open"},targets:[
+    {...target,id:"m31",altitudeDegrees:25},{...target,id:"m45",altitudeDegrees:42},{...target,id:"m33",altitudeDegrees:80}
+  ]};
+  const record={userId:"worker",counts:{}};
+  assert.equal((await f.worker.selection(record,state))?.target.id,"m45");
+  state.targets[0].altitudeDegrees=39;
+  assert.equal((await f.worker.selection(record,state))?.target.id,"m31");
+  state.roof.status="unknown";
+  assert.equal(await f.worker.selection(record,state),null);
+  state.roof.status="open";
+  f.db.raw.prepare("UPDATE _seestar_autoplan SET active=?").run(JSON.stringify({night,repeat:false,items:[]}));
+  assert.equal(await f.worker.selection(record,state),null);
+  assert.equal(f.actions().length,0);
+});

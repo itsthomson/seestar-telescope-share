@@ -8,9 +8,9 @@ import {
   ShieldCheck, Sparkles, Square, Telescope, Users, WifiOff, X,
 } from "lucide-react";
 import type { ObservatoryState, Target } from "@/lib/observatory/types";
-import { Sky } from "@/components/observatory/sky";
 import PortalSharing from "@/components/observatory/portal-sharing";
 import NightlySettings from "@/components/observatory/nightly-settings";
+import { Sky } from "@/components/observatory/sky";
 import { ObservatoryHeader, ObservatoryHeading } from "@/components/observatory/navigation";
 import workspace from "@/components/observatory/workspace.module.css";
 import { parseActionState, parseCatalogPage, parseObservatoryState, responseError, type CatalogPage } from "@/components/observatory/api-contract";
@@ -24,7 +24,11 @@ import ObservatoryChat from "@/components/observatory/chat";
 import CaptureGallery from "@/components/observatory/capture-gallery";
 import { roofDiagnostic, STARFRONT_ROOF_ANNOUNCEMENTS } from "@/lib/observatory/roof";
 
-type Tab = "observe" | "gallery" | "activity" | "access";
+import dynamic from "next/dynamic";
+import StackReplay from "./stack-replay";
+const Explore=dynamic(()=>import("./explore"));
+
+type Tab = "access" | "explore" | "observe" | "gallery" | "activity";
 const activeStates = ["slewing", "focusing", "stacking", "observing", "unknown"];
 const durationOptions = [5, 10, 15, 30];
 
@@ -47,8 +51,9 @@ function NameBadge({ name }: { name: string }) {
   return <span className="name-badge" aria-hidden="true">{name.split(/[ @]/).filter(Boolean).slice(0, 2).map(x => x[0]).join("").toUpperCase() || "S"}</span>;
 }
 
-export default function ObservatoryConsole() {
-  const [tab, setTab] = useState<Tab>("observe");
+export default function ObservatoryConsole({ initialTab = "observe" }: { initialTab?: Tab }) {
+  const [editId, setEditId] = useState("");
+  const [tab, setTab] = useState<Tab>(initialTab);
   const [state, setState] = useState<ObservatoryState | null>(null);
   const [targetId, setTargetId] = useState("");
   const [duration, setDuration] = useState(15);
@@ -294,7 +299,7 @@ export default function ObservatoryConsole() {
   }, [showingArchive, previewUrl, originalFallbackUrl, archiveEpoch]);
 
   return <div className="observatory-app">
-    <ObservatoryHeader tab={tab} onTabChange={setTab} name={state?.user.name} isOwner={isOwner} busy={Boolean(busy)} onShare={share} onHelp={() => setHelp(true)} onSignOut={signOut}/>
+    <ObservatoryHeader isOwner={isOwner} tab={tab} onTabChange={next=>{setEditId("");setTab(next)}} name={state?.user.name} busy={Boolean(busy)} onShare={share} onHelp={() => setHelp(true)} onSignOut={signOut}/>
 
     <main className="main-content">
       <ObservatoryHeading tab={tab} clock={clock}/>
@@ -321,6 +326,7 @@ export default function ObservatoryConsole() {
               {state?.run && !showingArchive && <div className="preview-metrics"><div><span className="metric-label">Status</span><strong className={active ? "text-mint" : ""}>{runLabel}</strong></div><div><span className="metric-label">{simulator ? "Simulated integration" : "Integration"}</span><strong>{state?.run && state.run.frames > 0 && state.run.exposureSeconds > 0 ? minutes(state.run.frames * state.run.exposureSeconds) : simulator ? "00:00" : "—"}<small>{state?.run && state.run.frames > 0 ? " min" : ""}</small></strong></div><div><span className="metric-label">Frames</span><strong>{state?.run?.frames ?? "—"}<small>{state?.run?.frames ? simulator ? " simulated" : " recorded" : ""}</small></strong></div><div className="preview-updated"><span className="metric-label">Status updated</span><strong>{updated ? time(updated, true) : "—"}<span className={`sync-dot ${stale ? "amber" : ""}`}/></strong></div></div>}
             </div>
           </section>
+        <StackReplay key={state?.user.id} image={liveStack} run={state?.run}/>
         {state?.run && <section className="run-progress panel" aria-label="Observation progress"><div className="run-title"><span className={`status-dot ${state.run.state === "unknown" ? "amber" : ""}`}/><strong>{state.run.targetName}</strong><span>{runLabel}</span></div><div className="progress-track" role="progressbar" aria-label={simulator ? "Simulated capture progress" : "Session time elapsed"} aria-valuenow={Math.round(progress)} aria-valuemin={0} aria-valuemax={100}><span style={{ width: `${progress}%` }}/></div><div className="run-time"><strong>{minutes(state.run.elapsedSeconds)}</strong><span>/ {minutes(plannedSeconds)}</span></div></section>}
 
           <section id="sky-catalog" className="target-section" aria-label="Sky catalog">
@@ -370,11 +376,12 @@ export default function ObservatoryConsole() {
         </div>
       </div>
 
-      {tab === "gallery" && <section className="gallery-section"><div className="section-heading"><div><p className="eyebrow">THE SHARED COLLECTION</p><h2>{state?.captures.length || 0} captures. One shared sky.</h2></div><span className="gallery-stat">{state?.stats.integrationMinutes || 0} minutes of {simulator ? "simulated integration" : "recorded exposure"}</span></div>{state?.captures.length ? <CaptureGallery captures={state.captures}/> : <EmptyState icon={<ImageIcon size={32} strokeWidth={1}/>} title="Your first capture starts here." description="Choose an object, collect a little light, and save your observation. Everyone’s discoveries will live together here." action={<button className="button button-primary" onClick={() => setTab("observe")}>Explore the sky<ArrowRight size={15}/></button>}/>}</section>}
+      {tab === "access" && isOwner && <div className="settings-grid"><PortalSharing onNotice={setToast}/><NightlySettings/><section className="panel system-panel"><div className="panel-heading"><div><p className="eyebrow">THE CONNECTION</p><h2>Telescope & safety</h2></div><ShieldCheck size={19}/></div><div className="system-status"><span className="system-orbit"><Orbit size={30} strokeWidth={1}/></span><h3>{simulator ? "Ready for a practice run." : connectionBanner.title}</h3><p>{simulator ? "Sessions, sharing, and the observing log are real. Telescope movement and imagery are simulated." : connectionBanner.detail}</p></div><dl className="condition-list"><div><dt>Operating mode</dt><dd>{simulator ? "Simulator" : "Live"}</dd></div><div><dt>Your role</dt><dd className="capitalize">{state?.user.role || "—"}</dd></div><div><dt>Hardware commands</dt><dd>{liveReady ? "Enabled" : "Paused"}</dd></div><div><dt>Connection checked</dt><dd>{state?.connection.checkedAt && Date.parse(state.connection.checkedAt) > 0 ? time(state.connection.checkedAt) : "—"}</dd></div></dl>{simulator && isOwner && <div className="simulation-tools"><span className="field-label">SIMULATE ROOF CONDITIONS</span><div className="roof-toggle"><button disabled={commandDisabled} className={state?.roof.status === "open" ? "selected" : ""} onClick={() => action("roof", { status: "open" })}><Check size={14}/>Roof open</button><button disabled={commandDisabled} className={state?.roof.status === "closed" ? "selected" : ""} onClick={() => action("roof", { status: "closed" })}><LockKeyhole size={13}/>Roof closed</button></div><p>Close the simulated roof to verify that observing controls pause.</p></div>}<a className="system-doc-link" href="https://status.starfront.space" target="_blank" rel="noopener noreferrer">Starfront observatory status<ExternalLink size={14}/></a><RoofAnnouncements/></section></div>}
+      {tab === "explore" && state && <Explore key={state.user.id} state={state} stale={stale} initial={editId} select={target=>{selectTarget(target);setTab("observe")}}/>}
+      {tab === "gallery" && <section className="gallery-section"><div className="section-heading"><div><p className="eyebrow">THE SHARED COLLECTION</p><h2>{state?.captures.length || 0} captures. One shared sky.</h2></div><span className="gallery-stat">{state?.stats.integrationMinutes || 0} minutes of {simulator ? "simulated integration" : "recorded exposure"}</span></div>{state?.captures.length ? <CaptureGallery captures={state.captures} edit={id=>{setEditId(id);setTab("explore");window.scrollTo(0,0)}}/> : <EmptyState icon={<ImageIcon size={32} strokeWidth={1}/>} title="Your first capture starts here." description="Choose an object, collect a little light, and save your observation. Everyone’s discoveries will live together here." action={<button className="button button-primary" onClick={() => setTab("observe")}>Explore the sky<ArrowRight size={15}/></button>}/>}</section>}
 
       {tab === "activity" && <section className="activity-section panel"><div className="panel-heading"><div><p className="eyebrow">EVERY TURN AT THE TELESCOPE</p><h2>Observatory activity</h2></div><span className="pill small">{state?.audit.length || 0} RECENT EVENTS</span></div>{state?.audit.length ? <ol className="activity-list">{state.audit.map(entry => <li key={entry.id}><span className="activity-event-icon">{entry.action.includes("start") ? <Play size={14}/> : entry.action.includes("invite") ? <Users size={14}/> : <Activity size={14}/>}</span><div><h3>{friendlyAction(entry.action)}</h3><p>{entry.detail}</p><span>{entry.actor}</span></div><time dateTime={entry.createdAt}>{date(entry.createdAt)}<span>{time(entry.createdAt)}</span></time></li>)}</ol> : <EmptyState icon={<Activity size={30} strokeWidth={1}/>} title="A fresh observing log." description="Sessions, commands, and access changes appear here, with the person who made them."/>}</section>}
 
-      {tab === "access" && isOwner && <div className="settings-grid"><PortalSharing onNotice={setToast}/><NightlySettings/><section className="panel system-panel"><div className="panel-heading"><div><p className="eyebrow">THE CONNECTION</p><h2>Telescope & safety</h2></div><ShieldCheck size={19}/></div><div className="system-status"><span className="system-orbit"><Orbit size={30} strokeWidth={1}/></span><h3>{simulator ? "Ready for a practice run." : connectionBanner.title}</h3><p>{simulator ? "Sessions, sharing, and the observing log are real. Telescope movement and imagery are simulated." : connectionBanner.detail}</p></div><dl className="condition-list"><div><dt>Operating mode</dt><dd>{simulator ? "Simulator" : "Live"}</dd></div><div><dt>Your role</dt><dd className="capitalize">{state?.user.role || "—"}</dd></div><div><dt>Hardware commands</dt><dd>{liveReady ? "Enabled" : "Paused"}</dd></div><div><dt>Connection checked</dt><dd>{state?.connection.checkedAt && Date.parse(state.connection.checkedAt) > 0 ? time(state.connection.checkedAt) : "—"}</dd></div></dl>{simulator && isOwner && <div className="simulation-tools"><span className="field-label">SIMULATE ROOF CONDITIONS</span><div className="roof-toggle"><button disabled={commandDisabled} className={state?.roof.status === "open" ? "selected" : ""} onClick={() => action("roof", { status: "open" })}><Check size={14}/>Roof open</button><button disabled={commandDisabled} className={state?.roof.status === "closed" ? "selected" : ""} onClick={() => action("roof", { status: "closed" })}><LockKeyhole size={13}/>Roof closed</button></div><p>Close the simulated roof to verify that observing controls pause.</p></div>}<a className="system-doc-link" href="https://status.starfront.space" target="_blank" rel="noopener noreferrer">Starfront observatory status<ExternalLink size={14}/></a><RoofAnnouncements/></section></div>}
 
       <footer className="site-footer"><div className="footer-brand"><Sparkles size={14}/><span>A shared sky is a bigger sky.</span></div><div><span className={`status-dot ${stale ? "amber" : ""}`}/>{stale ? "Reconnecting" : loading ? "Connecting" : "Synced"}<span className="footer-divider">/</span>{!state ? "Checking mode" : simulator ? "Simulator" : "Live"}<span className="footer-divider">/</span><span>Seestar Share</span></div></footer>
     </main>
